@@ -8,7 +8,7 @@ dotenv.config({ path: path.resolve(__dirname, "../../.env") });
 
 export const env = {
   port: Number(process.env.PORT || 4317),
-  host: "127.0.0.1",
+  host: process.env.HOST || "127.0.0.1",
   mongoUri: (process.env.MONGODB_URI || "").trim(),
   geminiApiKey: (process.env.GEMINI_API_KEY || "").trim(),
   geminiModel: (
