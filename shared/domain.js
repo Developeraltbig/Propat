@@ -6,6 +6,7 @@ export const WORKSPACE_TABS = [
   { id: "unresolved", label: "Unresolved" },
   { id: "excluded", label: "Screening exclusions" },
   { id: "sources", label: "Sources" },
+  
 ];
 
 export function normalizeText(str = "") {

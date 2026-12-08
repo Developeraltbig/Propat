@@ -4,8 +4,9 @@ import React, {
   useState,
   useEffect,
   useMemo,
+  useCallback,
 } from "react";
-import { propatApi } from "../api/propatApi.js";
+import { propatApi, getStoredToken } from "../api/propatApi.js";
 import { screenWorkspace } from "@shared/domain.js";
 
 const WorkspaceContext = createContext(null);
@@ -17,7 +18,6 @@ const INITIAL_INPUT = {
   specifications: "",
   features: [],
   productKind: "concept",
-  jurisdiction: "US",
   chronologyEnabled: false,
   cutoffMode: "manual",
   cutoffDate: "",
@@ -28,7 +28,6 @@ export function WorkspaceProvider({ children }) {
   const [input, setInput] = useState(INITIAL_INPUT);
   const [featuresText, setFeaturesText] = useState("");
   const [filters, setFilters] = useState({
-    jurisdiction: "ALL",
     chronologyEnabled: false,
     cutoffMode: "manual",
     cutoffDate: "",
@@ -36,21 +35,41 @@ export function WorkspaceProvider({ children }) {
   });
   const [workspace, setWorkspace] = useState(null);
   const [capabilities, setCapabilities] = useState(null);
+  const [history, setHistory] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [jobState, setJobState] = useState({
     running: false,
     stage: "",
     error: "",
   });
 
+  const refreshHistory = useCallback(async () => {
+    if (!getStoredToken()) {
+      setHistory([]);
+      return;
+    }
+    setHistoryLoading(true);
+    try {
+      const data = await propatApi.listWorkspaces();
+      setHistory(Array.isArray(data.items) ? data.items : []);
+    } catch {
+      // Ignore for unauthenticated guests
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
+
   const hydrateWorkspace = (ws) => {
     setWorkspace(ws);
     localStorage.setItem("propat_last_workspace", ws.id);
     if (ws.automation?.input) {
       const inp = ws.automation.input;
-      setInput(inp);
+      setInput({
+        ...INITIAL_INPUT,
+        ...inp,
+      });
       setFeaturesText((inp.features || []).join("\n"));
       setFilters({
-        jurisdiction: inp.jurisdiction || "ALL",
         chronologyEnabled: Boolean(inp.chronologyEnabled),
         cutoffMode: inp.cutoffMode || "manual",
         cutoffDate: inp.cutoffDate || "",
@@ -64,6 +83,8 @@ export function WorkspaceProvider({ children }) {
       .getCapabilities()
       .then(setCapabilities)
       .catch(() => {});
+    refreshHistory();
+
     const lastId = localStorage.getItem("propat_last_workspace");
     if (lastId) {
       propatApi
@@ -71,7 +92,7 @@ export function WorkspaceProvider({ children }) {
         .then(hydrateWorkspace)
         .catch(() => {});
     }
-  }, []);
+  }, [refreshHistory]);
 
   const loadDemo = async (kind) => {
     setJobState({ running: false, stage: "", error: "" });
@@ -79,9 +100,28 @@ export function WorkspaceProvider({ children }) {
     if (data.workspace) hydrateWorkspace(data.workspace);
   };
 
+  const openHistoryProject = async (id) => {
+    setJobState({ running: false, stage: "", error: "" });
+    const ws = await propatApi.getWorkspace(id);
+    hydrateWorkspace(ws);
+  };
+
+  const deleteHistoryProject = async (id) => {
+    await propatApi.deleteWorkspace(id);
+    setHistory((prev) => prev.filter((item) => item.id !== id));
+    if (workspace?.id === id) {
+      localStorage.removeItem("propat_last_workspace");
+      setWorkspace(null);
+    }
+  };
+
   const runSearch = async () => {
     const payload = {
       ...input,
+      chronologyEnabled: Boolean(filters.chronologyEnabled),
+      cutoffMode: filters.cutoffMode || "manual",
+      cutoffDate: filters.cutoffDate || "",
+      grantBeforeLaunch: Boolean(filters.grantBeforeLaunch),
       features: featuresText
         .split("\n")
         .map((s) => s.trim())
@@ -102,6 +142,7 @@ export function WorkspaceProvider({ children }) {
             clearInterval(timer);
             const ws = await propatApi.getWorkspace(status.workspaceId);
             hydrateWorkspace(ws);
+            refreshHistory();
             setJobState({ running: false, stage: "", error: "" });
           } else if (status.status === "failed") {
             clearInterval(timer);
@@ -123,7 +164,6 @@ export function WorkspaceProvider({ children }) {
         }
       }, 1800);
     } catch (err) {
-      // Failed rerun does not erase prior result
       setJobState({ running: false, stage: "", error: err.message });
     }
   };
@@ -147,10 +187,15 @@ export function WorkspaceProvider({ children }) {
         setFilters,
         workspace,
         capabilities,
+        history,
+        historyLoading,
         jobState,
         screened,
         loadDemo,
         runSearch,
+        refreshHistory,
+        openHistoryProject,
+        deleteHistoryProject,
       }}
     >
       {children}

@@ -5,12 +5,14 @@ import { saveWorkspace } from "../models/Workspace.js";
 export function startSearch(req, res) {
   const job = createJob();
   const input = req.validatedSearchInput;
+  const ownerId = req.user?.id || null;
 
   (async () => {
     try {
       const workspace = await runAutomatedInvestigation(input, (stage) => {
         job.stage = stage;
       });
+      workspace.ownerId = ownerId;
       await saveWorkspace(workspace);
       job.status = "complete";
       job.stage = "Complete";

@@ -1,9 +1,9 @@
-export const MAX_FOCUS_FEATURES = 6;
+export const MAX_FOCUS_FEATURES = Infinity;
 export const MIN_DESCRIPTION_CHARS = 30;
 export const MIN_MODEL_FEATURES = 1;
-export const MAX_MODEL_FEATURES = 20;
-export const MAX_CANDIDATES = 100;
-export const MAX_SOURCES = 250;
+export const MAX_MODEL_FEATURES = Infinity;
+export const MAX_CANDIDATES = Infinity;
+export const MAX_SOURCES = Infinity;
 
 export function isValidPublicHttpsUrl(value) {
   if (!value) return true;

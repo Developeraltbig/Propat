@@ -1,5 +1,4 @@
 import crypto from "node:crypto";
-import { env } from "../config/env.js";
 import { MAX_CANDIDATES, MAX_SOURCES } from "../../../shared/search.js";
 import { gatherProductContext } from "./exaSearchService.js";
 import {
@@ -16,7 +15,7 @@ const normalizePatNum = (num = "") =>
 export async function runAutomatedInvestigation(input, onStageChange) {
   const today = new Date().toISOString().slice(0, 10);
 
-  // Stage 1: Product context (Exa / URL) + Gemini feature modelling BEFORE patent search
+  // Stage 1: Product context (Exa / URL) + Gemini feature modelling
   onStageChange?.(
     "Stage 1/3: Gathering product context & building feature model",
   );
@@ -38,8 +37,8 @@ export async function runAutomatedInvestigation(input, onStageChange) {
   const stage1 = await generateFeatureArchitecture(input, sources);
   const productId = `prod_${crypto.randomUUID().slice(0, 8)}`;
 
-  // Stage 2: Retrieve ALL granted patents across queries (no 7-8 cap)
-  onStageChange?.("Stage 2/3: Searching granted patent claims");
+  // Stage 2: Retrieve ALL granted patents across queries (no cap)
+  onStageChange?.("Stage 2/3: Searching all granted patent claims");
   const retrievedPatents = await searchGrantedPatents(
     stage1.patentSearchQueries?.length
       ? stage1.patentSearchQueries
@@ -48,7 +47,6 @@ export async function runAutomatedInvestigation(input, onStageChange) {
     Infinity,
   );
 
-  // Add all retrieved patent pages to source register
   for (const pat of retrievedPatents) {
     sources.push({
       id: `src_pat_${pat.patentNumber}`,
@@ -61,45 +59,60 @@ export async function runAutomatedInvestigation(input, onStageChange) {
     });
   }
 
-  // Stage 3: Map ALL retrieved patents in batches of 6 so Gemini never truncates
+  // Stage 3: Map ALL retrieved patents in batches of 8, running 5 batches in parallel
   const mappedCandidates = [];
   const patByNumber = new Map(
     retrievedPatents.map((p) => [normalizePatNum(p.patentNumber), p]),
   );
-  const MAP_BATCH = 6;
+  const MAP_BATCH = 8;
+  const CONCURRENCY = 5;
+  const batches = [];
 
   for (let i = 0; i < retrievedPatents.length; i += MAP_BATCH) {
-    const batch = retrievedPatents.slice(i, i + MAP_BATCH);
+    batches.push(retrievedPatents.slice(i, i + MAP_BATCH));
+  }
+
+  let completedPatents = 0;
+  for (let i = 0; i < batches.length; i += CONCURRENCY) {
+    const wave = batches.slice(i, i + CONCURRENCY);
     onStageChange?.(
-      `Stage 3/3: Mapping claim limitations (${Math.min(i + MAP_BATCH, retrievedPatents.length)}/${retrievedPatents.length} patents)`,
+      `Stage 3/3: Mapping claim limitations (${completedPatents}/${retrievedPatents.length} patents)`,
     );
 
-    const mapped = await mapPatentsToFeatures(
-      input,
-      stage1.features,
-      sources,
-      batch,
+    const waveResults = await Promise.all(
+      wave.map((batch) =>
+        mapPatentsToFeatures(input, stage1.features, sources, batch).catch(
+          () => ({ candidates: [] }),
+        ),
+      ),
     );
 
-    for (const [idx, mc] of (mapped.candidates || []).entries()) {
-      const pat =
-        patByNumber.get(normalizePatNum(mc.patentNumber)) ||
-        batch[idx] ||
-        batch[0];
-      mappedCandidates.push({
-        ...mc,
-        patentNumber: pat.patentNumber,
-        productId,
-        title: pat.title,
-        grantStatus: pat.grantStatus,
-        priorityDate: pat.priorityDate,
-        relevantDisclosureDate: pat.relevantDisclosureDate,
-        relevantDisclosureVerified: pat.relevantDisclosureVerified,
-        grantDate: pat.grantDate,
-        claimNumber: pat.claimNumber,
-        claimText: pat.claimText,
+    waveResults.forEach((mapped, wIdx) => {
+      const batch = wave[wIdx];
+      completedPatents += batch.length;
+      (mapped.candidates || []).forEach((mc, idx) => {
+        const pat =
+          patByNumber.get(normalizePatNum(mc.patentNumber)) ||
+          batch[idx] ||
+          batch[0];
+        const uniqueNum = mappedCandidates.length + 1;
+        mappedCandidates.push({
+          ...mc,
+          id: `cand_${normalizePatNum(pat.patentNumber)}_${uniqueNum}`,
+          patentNumber: pat.patentNumber,
+          productId,
+          title: pat.title,
+          abstract: pat.abstract,
+          grantStatus: pat.grantStatus,
+          priorityDate: pat.priorityDate,
+          relevantDisclosureDate: pat.relevantDisclosureDate,
+          relevantDisclosureVerified: pat.relevantDisclosureVerified,
+          grantDate: pat.grantDate,
+          claimNumber: pat.claimNumber,
+          claimText: pat.claimText,
+        });
       });
-    }
+    });
   }
 
   return {

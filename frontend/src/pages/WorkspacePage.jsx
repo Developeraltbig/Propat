@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useRef } from "react";
-
 import { WORKSPACE_TABS } from "@shared/domain.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useWorkspace } from "../context/WorkspaceContext.jsx";
@@ -11,6 +10,8 @@ import FeatureModelView from "../components/FeatureModelView.jsx";
 import ClaimCharts from "../components/ClaimCharts.jsx";
 import CandidateList from "../components/CandidateList.jsx";
 import SourcesView from "../components/SourcesView.jsx";
+import HistoryView from "../components/HistoryView.jsx";
+import AdminPromptsPanel from "../components/AdminPromptsPanel.jsx";
 
 const VIEW_GUIDES = {
   shortlist: {
@@ -56,14 +57,16 @@ const VIEW_GUIDES = {
 };
 
 export default function WorkspacePage() {
-  const [exportFormat, setExportFormat] = useState("xlsx");
   const { user, loading } = useAuth();
-  const { workspace, filters, jobState, screened, loadDemo } = useWorkspace();
+  const { workspace, filters, jobState, screened, history, loadDemo } =
+    useWorkspace();
 
   const [activeTab, setActiveTab] = useState("shortlist");
   const [briefOpen, setBriefOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
-  // const [exportFormat, setExportFormat] = useState("json");
+  const [exportFormat, setExportFormat] = useState("xlsx");
   const [showAuth, setShowAuth] = useState(false);
   const [demoError, setDemoError] = useState("");
   const resultsRef = useRef(null);
@@ -77,12 +80,22 @@ export default function WorkspacePage() {
       });
     });
   };
+
   useEffect(() => {
     if (workspace?.id) {
       setBriefOpen(false);
+      setHistoryOpen(false);
       setActiveTab("features");
     }
   }, [workspace?.id]);
+
+  useEffect(() => {
+    if (jobState.running) {
+      setBriefOpen(false);
+      setHistoryOpen(false);
+      setAdminOpen(false);
+    }
+  }, [jobState.running]);
 
   const handleGuestDemo = async (kind) => {
     setDemoError("");
@@ -102,7 +115,6 @@ export default function WorkspacePage() {
     );
   }
 
-  // Not logged in: allow viewing fictional demo directly, or show Demo buttons + AuthPanel
   if (!user && (!workspace?.fictional || showAuth)) {
     return (
       <main className="py-6 space-y-5">
@@ -174,75 +186,127 @@ export default function WorkspacePage() {
 
   return (
     <main className="space-y-4 pb-8">
-      {/* Eyebrow + Title */}
-      <div className="space-y-1">
-        <div className="text-[10px] font-semibold tracking-widest uppercase text-[var(--text-muted)]">
-          Product modelling &middot; Patent discovery &middot; Product
-          assessment
+      {/* Eyebrow + Title + Top-Right Admin Prompts & History Buttons */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="space-y-1">
+          <div className="text-[10px] font-semibold tracking-widest uppercase text-[var(--text-muted)]">
+            Product modelling &middot; Patent discovery &middot; Product
+            assessment
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-primary)]">
+            Product overlap workspace
+            <em className="not-italic text-[var(--accent-brick)]">.</em>
+          </h1>
+          <p className="text-xs text-[var(--text-muted)] max-w-3xl">
+            Start with a real product or a concept. ProPat generates its
+            technical features, adds your focus areas, then builds claim charts
+            against closely related granted patents.
+          </p>
         </div>
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-primary)]">
-          Product overlap workspace
-          <em className="not-italic text-[var(--accent-brick)]">.</em>
-        </h1>
-        <p className="text-xs text-[var(--text-muted)] max-w-3xl">
-          Start with a real product or a concept. ProPat generates its technical
-          features, adds your focus areas, then builds claim charts against
-          closely related granted patents.
-        </p>
-      </div>
 
-      {/* Collapsible Investigation Brief Drawer */}
-      <div className="bg-white border border-[var(--border-color)] rounded-xl overflow-hidden">
-        <button
-          type="button"
-          onClick={() => setBriefOpen((v) => !v)}
-          className="w-full px-4 py-2.5 flex items-center justify-between text-left text-xs hover:bg-[var(--bg-subtle)] cursor-pointer transition"
-        >
-          <span className="flex items-center gap-2">
-            <span className="text-[10px] text-[var(--text-muted)]">
-              {!workspace || briefOpen ? "▼" : "▶"}
-            </span>
-            <span className="font-semibold text-[var(--text-primary)]">
-              Investigation brief
-            </span>
-            <span className="text-[var(--text-muted)] hidden sm:inline">
-              {user
-                ? workspace
-                  ? "Edit product, focus features and cutoff · rerun search"
-                  : "Define the product or concept you want to investigate"
-                : "Adjust date screening or sign in to run a live investigation"}
-            </span>
-          </span>
-          {workspace && (
-            <span className="text-[11px] text-[var(--text-muted)] font-medium">
-              {briefOpen ? "Collapse" : "Edit"}
-            </span>
-          )}
-        </button>
-
-        {(!workspace || briefOpen) && (
-          <div className="border-t border-[var(--border-color)] p-4 bg-[var(--bg-page)] space-y-3">
-            {user ? (
-              <BriefForm />
-            ) : (
-              <div className="bg-white border border-[var(--border-color)] rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-                <span className="text-[var(--text-muted)]">
-                  Sign in to submit your own product or concept for live
-                  investigation.
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowAuth(true)}
-                  className="pp-btn-primary px-3.5 py-1.5 rounded-md font-semibold cursor-pointer"
-                >
-                  Sign In / Register &rarr;
-                </button>
-              </div>
+        {user && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {user.role === "admin" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAdminOpen((v) => !v);
+                  setHistoryOpen(false);
+                }}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border text-xs font-semibold cursor-pointer transition ${
+                  adminOpen
+                    ? "bg-[#232220] text-white border-[#232220]"
+                    : "bg-white text-[var(--text-primary)] border-[var(--border-color)] hover:bg-[var(--bg-subtle)]"
+                }`}
+              >
+                <span>Admin Prompts</span>
+                <span className="text-[10px]">{adminOpen ? "▲" : "▼"}</span>
+              </button>
             )}
-            {workspace && <FilterBar activeTab={activeTab} />}
+
+            <button
+              type="button"
+              onClick={() => {
+                setHistoryOpen((v) => !v);
+                setAdminOpen(false);
+              }}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border text-xs font-semibold cursor-pointer transition shadow-2xs ${
+                historyOpen
+                  ? "bg-[#9a4b26] text-white border-[#9a4b26]"
+                  : "bg-[#fdf2eb] text-[#9a4b26] border-[#d99b78] hover:bg-[#fae6d9]"
+              }`}
+            >
+              <svg
+                aria-hidden="true"
+                className="w-3.5 h-3.5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="12" cy="12" r="9" />
+                <polyline points="12 7 12 12 15 14" />
+              </svg>
+              <span>History ({history.length})</span>
+              <span className="text-[10px]">{historyOpen ? "▲" : "▼"}</span>
+            </button>
           </div>
         )}
       </div>
+
+      {/* Expandable Admin Prompt CRUD Panel */}
+      {user?.role === "admin" && adminOpen && (
+        <AdminPromptsPanel onClose={() => setAdminOpen(false)} />
+      )}
+
+      {/* Expandable Top History Panel */}
+      {user && historyOpen && (
+        <HistoryView
+          onOpened={() => {
+            setHistoryOpen(false);
+            setActiveTab("shortlist");
+          }}
+        />
+      )}
+
+      {/* Collapsible Investigation Brief Drawer */}
+      {user && !jobState.running && (
+        <div className="bg-white border border-[var(--border-color)] rounded-xl overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setBriefOpen((v) => !v)}
+            className="w-full px-4 py-2.5 flex items-center justify-between text-left text-xs hover:bg-[var(--bg-subtle)] cursor-pointer transition"
+          >
+            <span className="flex items-center gap-2">
+              <span className="text-[10px] text-[var(--text-muted)]">
+                {!workspace || briefOpen ? "▼" : "▶"}
+              </span>
+              <span className="font-semibold text-[var(--text-primary)]">
+                Investigation brief
+              </span>
+              <span className="text-[var(--text-muted)] hidden sm:inline">
+                {workspace
+                  ? "Edit product, focus features and cutoff · rerun search"
+                  : "Define the product or concept you want to investigate"}
+              </span>
+            </span>
+            {workspace && (
+              <span className="text-[11px] text-[var(--text-muted)] font-medium">
+                {briefOpen ? "Collapse" : "Edit"}
+              </span>
+            )}
+          </button>
+
+          {(!workspace || briefOpen) && (
+            <div className="border-t border-[var(--border-color)] p-4 bg-[var(--bg-page)] space-y-3">
+              <BriefForm />
+              {workspace && <FilterBar activeTab={activeTab} />}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Error Banner */}
       {jobState.error && !jobState.running && (
@@ -287,7 +351,6 @@ export default function WorkspacePage() {
                 </h2>
               </div>
 
-              {/* Pipeline Steps */}
               <div className="space-y-1.5 text-xs">
                 {steps.map((step) => {
                   const isDone = currentStep > step.id;
@@ -312,7 +375,6 @@ export default function WorkspacePage() {
                 })}
               </div>
 
-              {/* Loader right below the steps */}
               <div className="pt-2 border-t border-amber-100 space-y-2">
                 <div className="flex items-center gap-2.5 text-xs text-[var(--text-muted)]">
                   <span
@@ -370,7 +432,7 @@ export default function WorkspacePage() {
       )}
 
       {/* Loaded Workspace Results */}
-      {workspace && (
+      {workspace && !jobState.running && (
         <>
           {workspace.fictional && (
             <div className="bg-[#fdf2eb] border border-[#efd7c6] rounded-lg px-4 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2">
@@ -421,7 +483,7 @@ export default function WorkspacePage() {
                   : "Concept assessment"}
               </span>
               <span className="text-[11px] text-stone-300">{dateSummary}</span>
-              {!workspace.fictional && (
+              {user && (
                 <button
                   type="button"
                   onClick={() => setBriefOpen(true)}
@@ -433,7 +495,6 @@ export default function WorkspacePage() {
             </div>
           </section>
 
-          {/* 5 KPI Cards */}
           {/* 5 KPI Cards (All Clickable) */}
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
             {[
@@ -486,7 +547,7 @@ export default function WorkspacePage() {
             })}
           </div>
 
-          {/* Toolbar: Pill Tabs (Left) + Export Controls (Right) */}
+          {/* Toolbar: 7 Pill Tabs (Left) + Export Controls (Right) */}
           <div className="bg-white border border-[var(--border-color)] rounded-xl p-2 flex flex-wrap items-center justify-between gap-2">
             <nav
               aria-label="Result views"
@@ -530,9 +591,7 @@ export default function WorkspacePage() {
               >
                 <option value="xlsx">Excel (.xlsx)</option>
                 <option value="pdf">PDF (.pdf)</option>
-                <option value="csv">CSV (.csv)</option>
-                <option value="md">Markdown (.md)</option>
-                <option value="json">JSON (.json)</option>
+                <option value="doc">Word (.doc)</option>
               </select>
               <button
                 type="button"
@@ -572,13 +631,20 @@ export default function WorkspacePage() {
           </div>
 
           {/* Active Tab Content */}
-          {/* Active Tab Content */}
           <div ref={resultsRef} className="scroll-mt-4 space-y-3">
             {activeTab === "shortlist" && (
-              <CandidateList items={screened.shortlist} variant="shortlist" />
+              <CandidateList
+                items={screened.shortlist}
+                variant="shortlist"
+                onInspect={() => openTab("claim-charts")}
+              />
             )}
             {activeTab === "features" && (
-              <FeatureModelView features={features} />
+              <FeatureModelView
+                features={features}
+                product={product}
+                onViewClaimCharts={() => openTab("claim-charts")}
+              />
             )}
             {activeTab === "claim-charts" && (
               <ClaimCharts
@@ -613,6 +679,7 @@ export default function WorkspacePage() {
               <SourcesView sources={workspace.sources || []} />
             )}
           </div>
+
           {/* Footer Disclaimer */}
           <div className="bg-white border border-[var(--border-color)] rounded-xl px-4 py-3 text-[11px] text-[var(--text-muted)] leading-relaxed">
             Results identify potential technical overlap, not proven
@@ -629,7 +696,7 @@ export default function WorkspacePage() {
               assessment.
             </span>
             <a href="/" className="underline hover:text-[var(--text-primary)]">
-              About ProPat &nearr;
+              About ProPat ↗
             </a>
           </footer>
         </>

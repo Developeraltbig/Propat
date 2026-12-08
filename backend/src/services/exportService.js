@@ -6,12 +6,12 @@ function toBoolean(val) {
   return val === true || val === "true" || val === "1";
 }
 
-function csvEscape(value) {
-  const str = String(value ?? "");
-  if (/[",\n\r]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 function sanitizeWorkspace(ws) {
@@ -31,7 +31,7 @@ function getViewCandidates(view, screened, allCandidates = []) {
   if (view === "unresolved") return screened.unresolved;
   if (view === "excluded") return screened.excluded;
   if (view === "complete") return allCandidates;
-  return screened.shortlist; // shortlist, claim-charts, reverse-charts, features, sources
+  return screened.shortlist;
 }
 
 async function buildExcelBuffer(ws, view, screened) {
@@ -247,7 +247,7 @@ function buildPdfBuffer(ws, view, screened) {
     doc
       .font("Helvetica-Bold")
       .fontSize(16)
-      .text(`ProPat Investigation Report (${view})`, { underline: false });
+      .text(`ProPat Investigation Report (${view})`);
     doc.moveDown(0.3);
     doc
       .font("Helvetica")
@@ -353,78 +353,121 @@ function buildPdfBuffer(ws, view, screened) {
   });
 }
 
-function buildCsv(ws, view, screened) {
+function buildWordDocBuffer(ws, view, screened) {
+  const product = ws.products?.[0];
+  const features = product?.features || [];
+  const featuresById = new Map(features.map((f) => [f.id, f]));
   const candidates = getViewCandidates(view, screened, ws.candidates || []);
-  const headers = [
-    "Patent Number",
-    "Title",
-    "Outcome",
-    "Product Score",
-    "Feature Score",
-    "Priority Date",
-    "Disclosure Date",
-    "Grant Date",
-    "Finding",
-    "Claim Limitation",
-    "Implementation",
-    "Quote",
-    "Source ID",
-  ];
-  const rows = [headers.map(csvEscape).join(",")];
+  const sources = ws.sources || [];
 
-  for (const c of candidates) {
-    const elements =
-      Array.isArray(c.elements) && c.elements.length ? c.elements : [{}];
-    for (const el of elements) {
-      rows.push(
-        [
-          c.patentNumber,
-          c.title,
-          c.screening?.outcome || "",
-          c.productScore,
-          c.featureScore,
-          c.priorityDate,
-          c.relevantDisclosureDate,
-          c.grantDate,
-          el.finding || "",
-          el.text || "",
-          el.implementation || "",
-          el.quote || "",
-          el.sourceId || "",
-        ]
-          .map(csvEscape)
-          .join(","),
+  const parts = [
+    `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">`,
+    `<head><meta charset="utf-8"><title>ProPat Report</title>`,
+    `<style>
+      body { font-family: Calibri, Arial, sans-serif; font-size: 11pt; color: #222; }
+      h1 { font-size: 18pt; margin-bottom: 4px; color: #232220; }
+      h2 { font-size: 13pt; margin-top: 18px; border-bottom: 1px solid #d6d3cd; padding-bottom: 4px; }
+      h3 { font-size: 11.5pt; margin-top: 14px; margin-bottom: 4px; }
+      p.meta { font-size: 9.5pt; color: #555; margin: 2px 0; }
+      table { width: 100%; border-collapse: collapse; margin-top: 8px; margin-bottom: 12px; font-size: 9.5pt; }
+      th, td { border: 1px solid #d6d3cd; padding: 6px 8px; text-align: left; vertical-align: top; }
+      th { background-color: #f4f1ea; font-weight: bold; }
+    </style></head><body>`,
+    `<h1>ProPat Investigation Report (${escapeHtml(view)})</h1>`,
+    `<p class="meta"><strong>Product:</strong> ${escapeHtml(product?.name || ws.label)} &nbsp;|&nbsp; <strong>Type:</strong> ${escapeHtml(product?.kind || "concept")} &nbsp;|&nbsp; <strong>Workspace:</strong> ${escapeHtml(ws.id)}</p>`,
+    `<p class="meta"><strong>Shortlisted:</strong> ${screened.shortlist.length} &nbsp;|&nbsp; <strong>Unresolved:</strong> ${screened.unresolved.length} &nbsp;|&nbsp; <strong>Excluded:</strong> ${screened.excluded.length} &nbsp;|&nbsp; <strong>Withheld:</strong> ${screened.omitted.length}</p>`,
+  ];
+
+  if (view === "features" || view === "complete") {
+    parts.push(`<h2>Generated Feature Model (${features.length})</h2>`);
+    parts.push(
+      `<table><thead><tr><th>ID</th><th>Feature</th><th>Origin / Basis</th><th>Scope</th><th>Description</th></tr></thead><tbody>`,
+    );
+    for (const f of features) {
+      parts.push(
+        `<tr><td>${escapeHtml(f.id)}</td><td><strong>${escapeHtml(f.name)}</strong></td><td>${escapeHtml(f.origin)} / ${escapeHtml(f.basis)}</td><td>${escapeHtml(f.scope)}</td><td>${escapeHtml(f.description)}</td></tr>`,
       );
     }
+    parts.push(`</tbody></table>`);
   }
-  return rows.join("\n");
-}
 
-function buildMarkdown(ws, view, screened) {
-  const product = ws.products?.[0];
-  const candidates = getViewCandidates(view, screened, ws.candidates || []);
-  const lines = [
-    `# ProPat Report: ${ws.label || ws.id} (${view})`,
-    "",
-    `- **Product:** ${product?.name || "N/A"} (${product?.kind || "concept"})`,
-    `- **Shortlisted:** ${screened.shortlist.length} | **Unresolved:** ${screened.unresolved.length} | **Excluded:** ${screened.excluded.length}`,
-    "",
-  ];
-
-  for (const c of candidates) {
-    lines.push(
-      `## ${c.patentNumber} — ${c.title}`,
-      `- Scores: Product ${c.productScore}/100, Feature ${c.featureScore}/100`,
-      `- Dates: Priority ${c.priorityDate || "N/A"} | Disclosure ${c.relevantDisclosureDate || "N/A"} | Grant ${c.grantDate || "N/A"}`,
-      "",
-    );
-    for (const el of c.elements || []) {
-      lines.push(`- **[${el.finding}]** ${el.text} — *${el.implementation}*`);
+  if (
+    view === "shortlist" ||
+    view === "claim-charts" ||
+    view === "unresolved" ||
+    view === "excluded" ||
+    view === "complete"
+  ) {
+    parts.push(`<h2>Patent Candidates (${candidates.length})</h2>`);
+    if (candidates.length === 0) {
+      parts.push(`<p>No candidates in this view.</p>`);
     }
-    lines.push("");
+    for (const c of candidates) {
+      parts.push(
+        `<h3>${escapeHtml(c.patentNumber)} — ${escapeHtml(c.title)}</h3>`,
+        `<p class="meta">Product Fit: ${escapeHtml(c.productScore)}/100 | Feature Fit: ${escapeHtml(c.featureScore)}/100 | Priority: ${escapeHtml(c.priorityDate || "N/A")} | Disclosure: ${escapeHtml(c.relevantDisclosureDate || "N/A")} | Grant: ${escapeHtml(c.grantDate || "N/A")}</p>`,
+        `<p>${escapeHtml(c.assessmentReason || "")}</p>`,
+      );
+      if (Array.isArray(c.elements) && c.elements.length > 0) {
+        parts.push(
+          `<table><thead><tr><th>Finding</th><th>Claim Limitation</th><th>Mapped Feature</th><th>Implementation</th><th>Cited Evidence Quote</th></tr></thead><tbody>`,
+        );
+        for (const el of c.elements) {
+          const feat = featuresById.get(el.featureId || c.featureId);
+          parts.push(
+            `<tr><td><strong>${escapeHtml(String(el.finding || "").toUpperCase())}</strong></td><td>${escapeHtml(el.text)}</td><td>${escapeHtml(feat?.name || el.featureId || "")}</td><td>${escapeHtml(el.implementation || "")}</td><td>${escapeHtml(el.quote || "")} (${escapeHtml(el.sourceId || "")})</td></tr>`,
+          );
+        }
+        parts.push(`</tbody></table>`);
+      }
+    }
   }
 
-  return lines.join("\n");
+  if (view === "reverse-charts" || view === "complete") {
+    parts.push(`<h2>Reverse Charts (Features to Claims)</h2>`);
+    parts.push(
+      `<table><thead><tr><th>Product Feature</th><th>Patent</th><th>Finding</th><th>Claim Limitation</th><th>Evidence Quote</th></tr></thead><tbody>`,
+    );
+    for (const f of features) {
+      let matched = false;
+      for (const c of candidates) {
+        for (const el of c.elements || []) {
+          if ((el.featureId || c.featureId) === f.id) {
+            matched = true;
+            parts.push(
+              `<tr><td><strong>${escapeHtml(f.name)}</strong></td><td>${escapeHtml(c.patentNumber)}</td><td>${escapeHtml(el.finding)}</td><td>${escapeHtml(el.text)}</td><td>${escapeHtml(el.quote)}</td></tr>`,
+            );
+          }
+        }
+      }
+      if (!matched) {
+        parts.push(
+          `<tr><td><strong>${escapeHtml(f.name)}</strong></td><td colspan="4">Unmapped</td></tr>`,
+        );
+      }
+    }
+    parts.push(`</tbody></table>`);
+  }
+
+  if (view === "sources" || view === "complete") {
+    parts.push(`<h2>Sources (${sources.length})</h2>`);
+    parts.push(
+      `<table><thead><tr><th>ID</th><th>Title</th><th>Locator</th><th>URL</th></tr></thead><tbody>`,
+    );
+    for (const s of sources) {
+      parts.push(
+        `<tr><td>${escapeHtml(s.id)}</td><td>${escapeHtml(s.title)}</td><td>${escapeHtml(s.locator || "")}</td><td>${escapeHtml(s.url || "")}</td></tr>`,
+      );
+    }
+    parts.push(`</tbody></table>`);
+  }
+
+  parts.push(
+    `<p class="meta" style="margin-top:20px;">Results identify potential technical overlap, not proven infringement.</p>`,
+    `</body></html>`,
+  );
+
+  return Buffer.from(parts.join("\n"), "utf-8");
 }
 
 export async function generateExport(ws, query = {}) {
@@ -443,16 +486,6 @@ export async function generateExport(ws, query = {}) {
 
   const screened = screenWorkspace(cleanWs, filters);
 
-  if (format === "xlsx" || format === "excel") {
-    const buffer = await buildExcelBuffer(cleanWs, view, screened);
-    return {
-      contentType:
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      filename: `propat-${safeId}-${safeView}.xlsx`,
-      buffer,
-    };
-  }
-
   if (format === "pdf") {
     const buffer = await buildPdfBuffer(cleanWs, view, screened);
     return {
@@ -462,44 +495,25 @@ export async function generateExport(ws, query = {}) {
     };
   }
 
-  if (format === "csv") {
+  if (
+    format === "doc" ||
+    format === "docs" ||
+    format === "docx" ||
+    format === "word"
+  ) {
+    const buffer = buildWordDocBuffer(cleanWs, view, screened);
     return {
-      contentType: "text/csv; charset=utf-8",
-      filename: `propat-${safeId}-${safeView}.csv`,
-      buffer: Buffer.from(buildCsv(cleanWs, view, screened), "utf-8"),
+      contentType: "application/msword; charset=utf-8",
+      filename: `propat-${safeId}-${safeView}.doc`,
+      buffer,
     };
   }
 
-  if (format === "md" || format === "markdown") {
-    return {
-      contentType: "text/markdown; charset=utf-8",
-      filename: `propat-${safeId}-${safeView}.md`,
-      buffer: Buffer.from(buildMarkdown(cleanWs, view, screened), "utf-8"),
-    };
-  }
-
-  const jsonPayload =
-    view === "features"
-      ? { id: cleanWs.id, label: cleanWs.label, products: cleanWs.products }
-      : view === "sources"
-        ? { id: cleanWs.id, label: cleanWs.label, sources: cleanWs.sources }
-        : view === "complete"
-          ? { ...cleanWs, exportedAt: new Date().toISOString() }
-          : {
-              id: cleanWs.id,
-              label: cleanWs.label,
-              view,
-              candidates: getViewCandidates(
-                view,
-                screened,
-                cleanWs.candidates || [],
-              ),
-              exportedAt: new Date().toISOString(),
-            };
-
+  const buffer = await buildExcelBuffer(cleanWs, view, screened);
   return {
-    contentType: "application/json; charset=utf-8",
-    filename: `propat-${safeId}-${safeView}.json`,
-    buffer: Buffer.from(JSON.stringify(jsonPayload, null, 2), "utf-8"),
+    contentType:
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    filename: `propat-${safeId}-${safeView}.xlsx`,
+    buffer,
   };
 }

@@ -38,6 +38,11 @@ export const propatApi = {
   getMe: () => request("/api/auth/me"),
 
   getCapabilities: () => request("/api/search-capabilities"),
+  getProductMeta: (url) =>
+    request("/api/product-meta", {
+      method: "POST",
+      body: JSON.stringify({ url }),
+    }),
   startSearch: (payload) =>
     request("/api/search", { method: "POST", body: JSON.stringify(payload) }),
   getJobStatus: (jobId) => request(`/api/search/${jobId}`),
@@ -46,7 +51,11 @@ export const propatApi = {
       method: "POST",
       body: JSON.stringify({ kind }),
     }),
+
+  listWorkspaces: () => request("/api/workspaces"),
   getWorkspace: (id) => request(`/api/workspaces/${id}`),
+  deleteWorkspace: (id) =>
+    request(`/api/workspaces/${id}`, { method: "DELETE" }),
   buildExportUrl: (workspaceId, params) => {
     const qs = new URLSearchParams({
       ...params,
@@ -54,4 +63,23 @@ export const propatApi = {
     }).toString();
     return `/api/workspaces/${workspaceId}/export?${qs}`;
   },
+
+  getAdminPrompts: (serviceType = "") =>
+    request(
+      `/api/admin/prompts${serviceType ? `?serviceType=${encodeURIComponent(serviceType)}` : ""}`,
+    ),
+  createAdminPrompt: (payload) =>
+    request("/api/admin/prompts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateAdminPrompt: (id, payload) =>
+    request(`/api/admin/prompts/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deleteAdminPrompt: (id) =>
+    request(`/api/admin/prompts/${id}`, { method: "DELETE" }),
+  resetAdminPrompts: () =>
+    request("/api/admin/prompts/reset", { method: "POST" }),
 };
